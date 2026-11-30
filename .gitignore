@@ -1,0 +1,37 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+
+# Editors
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Claude Code / superpowers / agent tooling
+.claude/
+.claude-mem/
+.agents/
+.superpowers/
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+.mcp.json
+
+# Logs / runtime artifacts
+*.log
+
+# Build output (CI がビルド。リポジトリにバイナリはコミットしない)
+dashboard/minecraft-dashboard
+
+# 取りやめた Crafty 移行 (ローカル保管のみ)
+crafty-attempt/
+
+# Local handoff notes (実ドメイン等を含みうるためコミットしない)
+HANDOFF.md
+
+# Docs (local only)
+docs/

@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+#
+# mc-config — ゲームプレイ設定を編集して反映する。
+# 対象は8項目: motd / difficulty / gamemode / max-players / pvp / view-distance /
+# simulation-distance / hardcore。(level-seed は world 生成時に焼き込まれるため対象外)
+#
+# 反映方法:
+#   difficulty : ファイル書込 + 稼働中なら `difficulty <値>` で即反映
+#   gamemode   : ファイル書込 + 稼働中なら `defaultgamemode <値>` で即反映 (新規参加者)
+#   pvp        : ゲームルール (`gamerule pvp <値>`、world 永続)。稼働中のみ設定可
+#   motd / max-players / view-distance / simulation-distance / hardcore:
+#                ファイル書込のみ。反映には再起動が必要
+#
+# 使い方:
+#   sudo mc-config                          現在値を一覧表示 (対話端末なら編集メニュー)
+#   sudo mc-config <key> <value>            指定キーを検証して反映
+#   sudo mc-config <key> <value> --restart  再起動要の変更を即 systemctl restart で反映
+#   sudo mc-config get <key>                指定キーの現在値を表示
+#
+# motd は 1 行。&a などのカラーコードは § に、日本語などは \uXXXX に変換して書き込みます。
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+for _lib in "$SCRIPT_DIR/lib/common.sh" /usr/local/lib/minecraft-oci/common.sh; do
+  # shellcheck source=lib/common.sh
+  if [ -r "$_lib" ]; then . "$_lib"; break; fi
+done
+[ -n "${MCOCI_LIB_LOADED:-}" ] || { echo "lib/common.sh が見つかりません" >&2; exit 1; }
+load_env
+
+PROP="$MC_DIR/server.properties"
+KEYS="motd difficulty gamemode max-players pvp view-distance simulation-distance hardcore"
+
+note() { printf '  %s\n' "$*"; }
+fail() { err "$1"; [ -n "${2:-}" ] && note "$2"; exit 1; }
+
+require_known_key() {
+  valid_enum "$1" "$KEYS" || fail "未知のキーです: '$1'" "有効なキー: $KEYS"
+}
+
+validate_value() {  # validate_value <key> <value>
+  local key=$1 val=$2
+  case "$key" in
+    difficulty) valid_enum "$val" "peaceful easy normal hard" || fail "difficulty が不正です: '$val'" "有効値: peaceful easy normal hard" ;;
+    gamemode)   valid_enum "$val" "survival creative adventure spectator" || fail "gamemode が不正です: '$val'" "有効値: survival creative adventure spectator" ;;
+    max-players) valid_int_range "$val" 0 2147483647 || fail "max-players が不正です: '$val'" "0 以上の整数" ;;
+    view-distance|simulation-distance) valid_int_range "$val" 3 32 || fail "$key が不正です: '$val'" "3〜32 の整数" ;;
+    pvp|hardcore) valid_bool "$val" || fail "$key が不正です: '$val'" "true または false" ;;
+    motd) valid_motd "$val" || fail "motd は 1 行で、バックスラッシュを含めないでください" ;;
+  esac
+}
+
+RESTART_FLAG=0
+handle_restart() {  # handle_restart <key>
+  local key=$1 a
+  if ! server_running; then note "サーバーは未起動です。$key は次回起動時に反映されます。"; return 0; fi
+  if [ "$RESTART_FLAG" -eq 0 ] && [ -t 0 ]; then
+    printf '  今すぐ再起動しますか? [y/N]: '
+    IFS= read -r a || a=""
+    case "$a" in y|Y|yes|Yes|YES) RESTART_FLAG=1 ;; esac
+  fi
+  if [ "$RESTART_FLAG" -eq 1 ]; then
+    systemctl restart "$SERVICE_NAME"
+    note "再起動しました。"
+  else
+    note "$key は次回起動時に反映されます (即時反映は --restart)。"
+  fi
+}
+
+apply_key() {  # apply_key <key> <value>
+  local key=$1 val=$2
+  validate_value "$key" "$val"
+  case "$key" in
+    difficulty|gamemode)
+      set_prop "$PROP" "$key" "$val"
+      ok "$key=$val をファイルに書き込みました"
+      if server_running; then
+        if [ "$key" = difficulty ]; then console_send "difficulty $val"; else console_send "defaultgamemode $val"; fi
+        note "起動中のサーバーに即反映しました。"
+      fi
+      ;;
+    pvp)
+      server_running || fail "pvp はゲームルールのため、サーバー起動中にのみ設定できます。"
+      if console_send_confirm "gamerule pvp $val" '[Gg]ame ?rule.*pvp' 3; then
+        ok "ゲームルール pvp=$val を設定しました (world 永続)"
+      else
+        fail "pvp の設定をログで確認できませんでした。mc-console で状態を確認してください。"
+      fi
+      ;;
+    motd)
+      set_prop "$PROP" motd "$(motd_to_props "$val")"
+      ok "motd をファイルに書き込みました"
+      handle_restart motd
+      ;;
+    *)
+      set_prop "$PROP" "$key" "$val"
+      ok "$key=$val をファイルに書き込みました"
+      handle_restart "$key"
+      ;;
+  esac
+}
+
+show_value() {  # show_value <key>
+  local v
+  if [ "$1" = pvp ]; then printf '%s' '(ゲームルール: ゲーム内で /gamerule pvp)'; return 0; fi
+  v="$(get_prop "$PROP" "$1")"
+  [ "$1" = motd ] && v="$(motd_from_props "$v")"
+  printf '%s' "${v:-(未設定)}"
+}
+
+print_table() {
+  printf '\n\033[1m現在のゲームプレイ設定\033[0m  (%s)\n' "$PROP"
+  [ -f "$PROP" ] || note "server.properties がまだ存在しません。setup.sh 実行後に利用できます。"
+  local key
+  for key in $KEYS; do printf '  %-22s %s\n' "$key" "$(show_value "$key")"; done
+  printf '\n'
+}
+
+interactive_menu() {
+  local i=0 key choices=() sel val
+  for key in $KEYS; do i=$((i+1)); choices+=("$key"); printf '  %2d) %s\n' "$i" "$key"; done
+  printf '   0) 終了\n\n編集する項目の番号: '
+  IFS= read -r sel || sel=""
+  case "$sel" in ''|0) note "終了します。"; return 0 ;; *[!0-9]*) err "番号で指定してください。"; return 0 ;; esac
+  { [ "$sel" -ge 1 ] && [ "$sel" -le "$i" ]; } || { err "範囲外の番号です: $sel"; return 0; }
+  key="${choices[$((sel-1))]}"
+  printf '%s の新しい値: ' "$key"
+  IFS= read -r val || val=""
+  [ -n "$val" ] || { note "空のため変更しませんでした。"; return 0; }
+  apply_key "$key" "$val"
+}
+
+require_root
+
+ARGS=()
+for a in "$@"; do
+  if [ "$a" = "--restart" ]; then RESTART_FLAG=1; else ARGS+=("$a"); fi
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+
+case "${1:-}" in
+  "")  print_table; [ -t 0 ] && interactive_menu; exit 0 ;;
+  get) [ -n "${2:-}" ] || fail "使い方: sudo mc-config get <key>" "有効なキー: $KEYS"
+       require_known_key "$2"; printf '%s\n' "$(show_value "$2")" ;;
+  *)   require_known_key "$1"
+       [ $# -ge 2 ] || fail "値が指定されていません: sudo mc-config $1 <value>"
+       apply_key "$1" "$2" ;;
+esac

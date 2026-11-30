@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# mc-whitelist — whitelist にプレイヤーを追加/削除して、起動中なら即反映する。
+# Java は Mojang UUID、Bedrock は XUID から Floodgate UUID を計算して whitelist.json に書く。
+#
+# 使い方:
+#   sudo mc-whitelist <JavaName>          Java 版プレイヤーを追加
+#   sudo mc-whitelist -b <Gamertag>       Bedrock 版プレイヤー (Floodgate) を追加
+#   sudo mc-whitelist -d <whitelist上の名前>  削除 (Bedrock は ".Gamertag" のような表示名)
+#   sudo mc-whitelist -l                  一覧
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+for _lib in "$SCRIPT_DIR/lib/common.sh" /usr/local/lib/minecraft-oci/common.sh; do
+  # shellcheck source=lib/common.sh
+  if [ -r "$_lib" ]; then . "$_lib"; break; fi
+done
+[ -n "${MCOCI_LIB_LOADED:-}" ] || { echo "lib/common.sh が見つかりません" >&2; exit 1; }
+load_env
+require_root
+
+WL="$MC_DIR/whitelist.json"
+usage() { echo "使い方: sudo mc-whitelist [-b] <名前> | -d <名前> | -l" >&2; exit 1; }
+
+reload() {
+  if server_running; then
+    console_send 'whitelist reload'
+    echo "起動中のサーバーに 'whitelist reload' を送信しました (即反映)。"
+  else
+    echo "サーバーは未起動です。次回起動時に反映されます。"
+  fi
+}
+
+MODE=java
+case "${1:-}" in
+  -b) MODE=bedrock; shift ;;
+  -d) MODE=remove; shift ;;
+  -l) [ -f "$WL" ] && jq -r '.[] | "\(.name)\t\(.uuid)"' "$WL"; exit 0 ;;
+  -h|--help|"") usage ;;
+esac
+NAME="${1:-}"
+[ -n "$NAME" ] || usage
+
+case "$MODE" in
+  java)
+    UUID="$(java_uuid "$NAME")" || die "Java 名の Mojang UUID を解決できません: $NAME"
+    json_upsert "$WL" "$UUID" "$NAME"
+    echo "whitelist.json に追加: $NAME ($UUID)"
+    ;;
+  bedrock)
+    UUID="$(bedrock_uuid "$NAME")" || die "Bedrock ゲーマータグの XUID を解決できません: $NAME"
+    ENTRY="$(floodgate_name "$NAME")"
+    json_upsert "$WL" "$UUID" "$ENTRY"
+    echo "whitelist.json に追加: $ENTRY ($UUID)"
+    ;;
+  remove)
+    removed="$(json_remove_name "$WL" "$NAME")"
+    [ "$removed" -gt 0 ] || die "whitelist に見つかりません: $NAME"
+    echo "whitelist.json から削除: $NAME"
+    ;;
+esac
+reload

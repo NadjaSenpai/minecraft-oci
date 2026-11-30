@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          shellcheck -x -S warning setup.sh update.sh uninstall.sh mc-backup mc-config mc-console mc-whitelist \
+            lib/common.sh dashboard/install.sh tests/common_test.sh
+      - name: unit tests
+        run: bash tests/common_test.sh
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: dashboard/go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - name: build linux/arm64
+        run: make build-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-dashboard-linux-arm64
+          path: dashboard/minecraft-dashboard

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#
+# mc-console — Minecraft サーバーの tmux コンソールにアタッチする。
+# サーバーが起動していなければ systemctl で起動してからアタッチする。
+#
+# デタッチ: Ctrl-b → d   (ここで Ctrl-c を押すとサーバーが止まるので注意)
+#
+# 使い方: sudo mc-console
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+for _lib in "$SCRIPT_DIR/lib/common.sh" /usr/local/lib/minecraft-oci/common.sh; do
+  # shellcheck source=lib/common.sh
+  if [ -r "$_lib" ]; then . "$_lib"; break; fi
+done
+[ -n "${MCOCI_LIB_LOADED:-}" ] || { echo "lib/common.sh が見つかりません" >&2; exit 1; }
+load_env
+
+if ! server_running; then
+  require_root
+  echo "サーバーが起動していません。systemctl start ${SERVICE_NAME} で起動します..."
+  systemctl start "$SERVICE_NAME"
+  for _ in $(seq 1 15); do
+    server_running && break
+    sleep 1
+  done
+  server_running || die "コンソールセッションを確認できませんでした: systemctl status ${SERVICE_NAME}"
+fi
+
+echo "コンソールにアタッチします。デタッチ: Ctrl-b → d"
+exec sudo -u "$MC_USER" tmux -L "$TMUX_SOCKET" attach -t "$TMUX_SESSION"

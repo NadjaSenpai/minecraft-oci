@@ -1,0 +1,23 @@
+[Unit]
+Description=Minecraft Dashboard (thin web layer over systemd + tmux + mc-*)
+After=network-online.target minecraft.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=minecraft
+Group=minecraft
+# MC_DIR / MC_USER / MC_VERSION を共有 (setup.sh が書く)
+EnvironmentFile=-/etc/default/minecraft
+# DASHBOARD_LISTEN / CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD (install.sh が書く)
+EnvironmentFile=-/etc/default/minecraft-dashboard
+ExecStart=/usr/local/bin/minecraft-dashboard
+Restart=always
+RestartSec=5
+# 注意: PrivateTmp は tmux ソケット (/tmp/tmux-<uid>/minecraft) 共有を壊すため有効化しないこと。
+# NoNewPrivileges は sudo (systemctl 操作) を壊すため有効化しないこと。
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

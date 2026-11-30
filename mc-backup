@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+#
+# mc-backup — world を整合スナップショットで tar.gz 化し、世代保持する。
+#
+# 稼働中なら save-off + save-all flush で書き込みを止め、ログで保存完了を確認してから
+# tar し、save-on で戻す (中断・失敗時も trap で必ず save-on)。
+# 対象は world (level-name) ディレクトリ。26.1 以降は全ディメンションが world/dimensions/
+# 配下にあるのでこれで全部入る。旧形式の <level>_nether / <level>_the_end があれば一緒に含める。
+#
+# root でも minecraft ユーザー (ダッシュボード) でも動く。同時実行はロックで防ぐ。
+#
+# 使い方:
+#   sudo mc-backup            world を backups/ に保存し、古い世代を削除
+#   KEEP=14 sudo mc-backup    保持世代数を上書き (既定 7)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+for _lib in "$SCRIPT_DIR/lib/common.sh" /usr/local/lib/minecraft-oci/common.sh; do
+  # shellcheck source=lib/common.sh
+  if [ -r "$_lib" ]; then . "$_lib"; break; fi
+done
+[ -n "${MCOCI_LIB_LOADED:-}" ] || { echo "lib/common.sh が見つかりません" >&2; exit 1; }
+
+KEEP_OVERRIDE="${KEEP:-}"
+load_env
+KEEP="${KEEP_OVERRIDE:-7}"
+valid_int_range "$KEEP" 1 1000 || die "KEEP は 1 以上の整数で指定してください"
+
+[ "$(id -un)" = "$MC_USER" ] || [ "$(id -u)" -eq 0 ] || die "root または $MC_USER で実行してください"
+[ -d "$MC_DIR" ] || die "MC_DIR が見つかりません: $MC_DIR"
+
+PROP="$MC_DIR/server.properties"
+BACKUP_DIR="$MC_DIR/backups"
+LOGF="$MC_DIR/logs/latest.log"
+
+as_mc install -d -m 0750 "$BACKUP_DIR"
+as_mc touch "$BACKUP_DIR/.lock"   # root が先に作ると minecraft ユーザーから開けなくなるため
+exec 9>>"$BACKUP_DIR/.lock"
+flock -n 9 || die "別のバックアップが実行中です。"
+
+LEVEL="$(get_prop "$PROP" level-name)"
+LEVEL="${LEVEL:-world}"
+DIRS=()
+for d in "$LEVEL" "${LEVEL}_nether" "${LEVEL}_the_end"; do
+  [ -d "$MC_DIR/$d" ] && DIRS+=("$d")
+done
+[ "${#DIRS[@]}" -gt 0 ] || die "world ディレクトリが見つかりません (level-name=$LEVEL, MC_DIR=$MC_DIR)"
+
+OUT="$BACKUP_DIR/world-$(date +%Y%m%d-%H%M%S).tar.gz"
+PART="$OUT.part"
+
+SAVE_OFF=0
+cleanup() {
+  rm -f "$PART"
+  if [ "$SAVE_OFF" -eq 1 ]; then
+    console_send "save-on" || warn "save-on の送信に失敗しました。手動で save-on を実行してください!"
+    log "save-on を送信 (書き込み再開)"
+  fi
+}
+trap cleanup EXIT
+
+if server_running; then
+  log "save-off / save-all flush を送信..."
+  n="$(wc -l < "$LOGF" 2>/dev/null || echo 0)"
+  console_send "save-off"
+  SAVE_OFF=1
+  console_send "save-all flush"
+  # "Saved the game" がログに出るまで待つ (最大 120 秒)
+  saved=0
+  for _ in $(seq 1 120); do
+    if tail -n +"$((n + 1))" "$LOGF" 2>/dev/null | grep -q 'Saved the game'; then saved=1; break; fi
+    sleep 1
+  done
+  if [ "$saved" -eq 1 ]; then ok "ワールド保存完了を確認"
+  else warn "保存完了をログで確認できませんでした (続行しますが整合性は保証されません)"; fi
+fi
+
+log "圧縮中: ${DIRS[*]} → $OUT"
+as_mc tar -czf "$PART" -C "$MC_DIR" "${DIRS[@]}" || die "tar に失敗しました"
+as_mc mv -f "$PART" "$OUT"
+ok "バックアップ作成: $OUT ($(du -h "$OUT" | cut -f1))"
+
+# 世代保持: 新しい順に KEEP 個を残す
+mapfile -t _all < <(ls -1t "$BACKUP_DIR"/world-*.tar.gz 2>/dev/null || true)
+if [ "${#_all[@]}" -gt "$KEEP" ]; then
+  for old in "${_all[@]:$KEEP}"; do
+    rm -f "$old"
+    log "古い世代を削除: $(basename "$old")"
+  done
+fi
+ok "保持世代: 最新 $KEEP 個"
