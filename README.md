@@ -50,6 +50,29 @@ sudo ./dashboard/install.sh
 CI の成果物を使った場合は、`install.sh` の前に `chmod +x dashboard/minecraft-dashboard` を実行してください
 (ダウンロードした成果物では実行権限が外れているため)。
 
+### 既存サーバーを更新する(旧版の setup.sh で構築済みの場合)
+
+`setup.sh` は再実行できます。既存サーバーで実行すると、`/etc/default/minecraft` の
+MC バージョン・メモリ・ポート・ディレクトリを引き継ぎ、スクリプト・systemd unit・`run.sh`
+だけを更新して最後にサーバーを再起動します(world・設定ファイル・jar は変更しません)。
+**MC バージョンは `setup.sh` では変えられない**ので、上げるときは続けて `minecraft-update` を使います。
+
+```bash
+# リポジトリの履歴を作り直したため、旧 clone は git pull できません。作り直します
+mv ~/minecraft-oci ~/minecraft-oci.old
+git clone https://github.com/NadjaSenpai/minecraft-oci.git ~/minecraft-oci && cd ~/minecraft-oci
+
+sudo ./setup.sh                          # 構成を引き継いで更新 (MC バージョンは据え置き)
+# ↓ここで backups/ の最新アーカイブを VM の外へコピーしておくと安心
+sudo MC_VERSION=26.3 minecraft-update    # 自動バックアップ → 26.3 へ (world 変換・戻せない)
+sudo ./dashboard/install.sh              # ダッシュボードを使っている場合 (Access の AUD 設定が必要)
+```
+
+`setup.sh` に今と違う `MC_VERSION` を渡すとエラーで止まります。
+環境ファイルにバージョンの記録がない古い環境では、稼働中のバージョンを `MC_VERSION=<バージョン>` で明示してください。
+
+### setup.sh の環境変数
+
 `setup.sh` の主な環境変数: `MC_VERSION`(既定 26.3。`latest` で最新安定版)/ `ADMIN_PLAYER` /
 `BEDROCK_PLAYER` / `MEMORY` / `JAVA_PORT`(25565)/ `BEDROCK_PORT`(19132)/
 `AUTO_UPDATE`(既定 false。true で毎日、**同じ MC バージョン内**の Paper ビルドとプラグインを更新)。

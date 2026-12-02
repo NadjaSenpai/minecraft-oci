@@ -3,7 +3,9 @@
 # setup.sh — Minecraft (PaperMC) + GeyserMC/Floodgate クロスプレイサーバー構築
 #
 # 対象: OCI Always Free ARM64 / Ubuntu 22.04 LTS・24.04 LTS。VM 上で root (sudo) 実行。
-# 冪等: 再実行可。world と既存の設定ファイルは上書きしない。
+# 冪等: 再実行可。world と既存の設定ファイル・jar は上書きしない。
+#       既存サーバーでは /etc/default/minecraft の MC バージョン・メモリ・ポート等を引き継ぐ。
+#       MC バージョンの変更は setup.sh ではなく minecraft-update で行う (world 変換・バックアップを伴うため)。
 #
 # 対話実行: 端末から `sudo ./setup.sh` すると、未設定の項目を対話で尋ねます。
 # 環境変数で渡した項目は対話をスキップ (例: sudo ADMIN_PLAYER=YourName ./setup.sh):
@@ -46,6 +48,44 @@ _PVP_SET="${PVP+x}"
 _VIEW_DISTANCE_SET="${VIEW_DISTANCE+x}"
 _SIMULATION_DISTANCE_SET="${SIMULATION_DISTANCE+x}"
 _HARDCORE_SET="${HARDCORE+x}"
+
+_MC_USER_SET="${MC_USER+x}"
+_MC_DIR_SET="${MC_DIR+x}"
+_JAVA_PORT_SET="${JAVA_PORT+x}"
+_BEDROCK_PORT_SET="${BEDROCK_PORT+x}"
+
+# --- 既存インストールの引き継ぎ (再実行時) ---------------------------------------
+# 環境ファイルの値を、env で明示されていない項目の既定値にする。
+# (メモリ・ポート等のカスタム値を既定値に戻してしまわないため)
+_prev_env() {  # _prev_env <変数名> -> 環境ファイル中の値 (無ければ空)
+  [ -r "$MCOCI_ENV_FILE" ] || return 0
+  # 呼び出し元の環境変数を拾わないよう、先に unset してからファイルだけを読む
+  ( unset "$1"; . "$MCOCI_ENV_FILE" >/dev/null 2>&1 || true; printf '%s' "${!1:-}" )
+}
+[ -n "$_MC_USER_SET" ]      || MC_USER="$(_prev_env MC_USER)"
+[ -n "$_MC_DIR_SET" ]       || MC_DIR="$(_prev_env MC_DIR)"
+[ -n "$_JAVA_PORT_SET" ]    || JAVA_PORT="$(_prev_env JAVA_PORT)"
+[ -n "$_BEDROCK_PORT_SET" ] || BEDROCK_PORT="$(_prev_env BEDROCK_PORT)"
+MC_DIR="${MC_DIR:-/opt/minecraft}"
+
+# 既存サーバーの MC バージョンは setup.sh では変えない。
+# 環境ファイルの MC_VERSION と実際の paper.jar がずれると、minecraft-update が
+# バージョン変更を検出できず、world 変換後に旧 jar へロールバックしてしまうため。
+EXISTING_VERSION=""
+if [ -f "$MC_DIR/paper.jar" ]; then
+  EXISTING_VERSION="$(_prev_env MC_VERSION)"
+  if [ -z "$EXISTING_VERSION" ]; then
+    [ -n "$_MC_VERSION_SET" ] && [ "${MC_VERSION:-}" != "latest" ] \
+      || die "既存の paper.jar がありますが、そのバージョンが記録されていません。稼働中のバージョンを MC_VERSION=<バージョン> で指定して再実行してください (latest 不可)。"
+    EXISTING_VERSION="$MC_VERSION"
+  elif [ -n "$_MC_VERSION_SET" ] && [ "${MC_VERSION:-}" != "$EXISTING_VERSION" ]; then
+    die "既存サーバー (MC $EXISTING_VERSION) を検出しました。setup.sh では MC バージョンを変更できません。
+  MC_VERSION を指定せずに setup.sh を再実行してから、sudo MC_VERSION=${MC_VERSION:-<バージョン>} minecraft-update で上げてください。"
+  fi
+  MC_VERSION="$EXISTING_VERSION"
+  _MC_VERSION_SET=x  # 対話で尋ねない
+  [ -n "$_MEMORY_SET" ] || MEMORY="$(_prev_env MEMORY_GB)"
+fi
 
 MC_VERSION="${MC_VERSION:-26.3}"
 AUTO_UPDATE="${AUTO_UPDATE:-false}"
@@ -106,6 +146,10 @@ validate_gameplay
 step "事前チェック"
 require_root
 ok "root 権限を確認"
+if [ -n "$EXISTING_VERSION" ]; then
+  warn "既存サーバー (MC $EXISTING_VERSION) を検出。構成を引き継いでスクリプト・unit・run.sh を更新し、最後にサーバーを再起動します。"
+  warn "world・設定ファイル・jar は変更しません。MC バージョンを上げるのは、完了後に sudo MC_VERSION=<新バージョン> minecraft-update で。"
+fi
 
 if [ -t 0 ] && [ -e /dev/tty ]; then
   _ask() {  # _ask <質問> <既定値> -> 回答を stdout へ
@@ -128,7 +172,7 @@ if [ -t 0 ] && [ -e /dev/tty ]; then
   [ -n "$_MC_VERSION_SET" ] || MC_VERSION="$(_ask 'Minecraft バージョン (latest で最新安定版)' "$MC_VERSION")"
   [ -n "$_ADMIN_SET" ]      || ADMIN_PLAYER="$(_ask_valid 'Java版 管理者名 (whitelist+op、空=なし)' "$ADMIN_PLAYER" valid_java_name)"
   [ -n "$_BEDROCK_SET" ]    || BEDROCK_PLAYER="$(_ask_valid 'Bedrock版 管理者ゲーマータグ (whitelist+op、空=なし)' "$BEDROCK_PLAYER" valid_gamertag)"
-  [ -n "$_MEMORY_SET" ]     || MEMORY="$(_ask_valid 'ヒープGB (空=総RAMの約75%を自動)' '' valid_int_range 1 1024)"
+  [ -n "$_MEMORY_SET" ]     || MEMORY="$(_ask_valid 'ヒープGB (空=総RAMの約75%を自動)' "$MEMORY" valid_int_range 1 1024)"
 
   # ゲームプレイ設定は新規構築時のみ (既存環境では mc-config を使う)。
   if [ ! -f "$MC_DIR/server.properties" ]; then
