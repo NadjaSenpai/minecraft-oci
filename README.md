@@ -1,5 +1,7 @@
 # minecraft-oci
 
+[![ci](https://github.com/NadjaSenpai/minecraft-oci/actions/workflows/ci.yml/badge.svg)](https://github.com/NadjaSenpai/minecraft-oci/actions/workflows/ci.yml)
+
 OCI Always Free の ARM インスタンス上に、**PaperMC + GeyserMC/Floodgate** のクロスプレイ対応
 Minecraft サーバーを構築するスクリプト一式と、その上に乗せる**軽量 Web ダッシュボード**です。
 
@@ -27,15 +29,26 @@ Web ダッシュボード(`dashboard/`)は、その制御プレーン(`systemctl
 ```bash
 # 1) サーバー構築(対話 or 環境変数)
 sudo apt-get update && sudo apt-get install -y git
-git clone <このリポジトリ> minecraft-oci && cd minecraft-oci
+git clone https://github.com/NadjaSenpai/minecraft-oci.git && cd minecraft-oci
 sudo ./setup.sh
 
-# 2) Web ダッシュボード導入(任意)
-#    手元で linux/arm64 にクロスコンパイルして scp(箱に Go 不要。Go 1.22+ が必要)
-#      make -C dashboard build-arm64
-#      scp dashboard/minecraft-dashboard <oci>:~/minecraft-oci/dashboard/
+# 2) Web ダッシュボード導入(任意。バイナリの用意は下記いずれか)
 sudo ./dashboard/install.sh
 ```
+
+公開リポジトリなので clone に認証は不要です。
+
+ダッシュボードのバイナリ(`dashboard/minecraft-dashboard`)はリポジトリに含めていません。
+`install.sh` の実行前に、次のいずれかで用意してください:
+
+| 方法 | 手順 |
+|---|---|
+| CI の成果物を使う | `gh run download -R NadjaSenpai/minecraft-oci -n minecraft-dashboard-linux-arm64 -D dashboard/`(GitHub へのログインが必要) |
+| 手元でクロスコンパイル | `make -C dashboard build-arm64` → `scp dashboard/minecraft-dashboard <oci>:~/minecraft-oci/dashboard/`(手元に Go 1.22+) |
+| 箱の上でビルド | 箱に Go 1.22+ があれば、バイナリが無いとき `install.sh` が自動で `go build` |
+
+CI の成果物を使った場合は、`install.sh` の前に `chmod +x dashboard/minecraft-dashboard` を実行してください
+(ダウンロードした成果物では実行権限が外れているため)。
 
 `setup.sh` の主な環境変数: `MC_VERSION`(既定 26.3。`latest` で最新安定版)/ `ADMIN_PLAYER` /
 `BEDROCK_PLAYER` / `MEMORY` / `JAVA_PORT`(25565)/ `BEDROCK_PORT`(19132)/
@@ -119,7 +132,8 @@ make -C dashboard test vet         # Go のテスト / vet
 make -C dashboard build-arm64      # OCI 向けバイナリ (コミットしない)
 ```
 
-CI(`.github/workflows/ci.yml`)で shellcheck・テスト・arm64 ビルドを実行し、バイナリは artifact として取得できます。
+CI(`.github/workflows/ci.yml`)は push / PR ごとに shellcheck・テスト・arm64 ビルドを実行します。
+ビルドしたバイナリは artifact `minecraft-dashboard-linux-arm64` として取得できます(取得方法はクイックスタートを参照)。
 
 ## ファイル構成
 
