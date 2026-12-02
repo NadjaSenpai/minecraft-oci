@@ -60,6 +60,7 @@ _BEDROCK_PORT_SET="${BEDROCK_PORT+x}"
 _prev_env() {  # _prev_env <変数名> -> 環境ファイル中の値 (無ければ空)
   [ -r "$MCOCI_ENV_FILE" ] || return 0
   # 呼び出し元の環境変数を拾わないよう、先に unset してからファイルだけを読む
+  # shellcheck disable=SC1090  # 実行時に決まる環境ファイルを読む
   ( unset "$1"; . "$MCOCI_ENV_FILE" >/dev/null 2>&1 || true; printf '%s' "${!1:-}" )
 }
 [ -n "$_MC_USER_SET" ]      || MC_USER="$(_prev_env MC_USER)"
