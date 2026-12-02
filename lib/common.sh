@@ -6,12 +6,14 @@
 # リポジトリ内から実行した場合はリポジトリの lib/common.sh を優先して読む。
 # 呼び出し側は `set -euo pipefail` 前提。
 
+# shellcheck disable=SC2034  # 以下の定数は source した側のスクリプトが使う
 MCOCI_LIB_LOADED=1
 
 # ---------------------------------------------------------------------------
 # 定数・既定値
 # ---------------------------------------------------------------------------
 MCOCI_ENV_FILE="/etc/default/minecraft"
+# shellcheck disable=SC2034
 MCOCI_LIB_DIR="/usr/local/lib/minecraft-oci"
 TMUX_SOCKET="minecraft"
 TMUX_SESSION="minecraft"
@@ -20,6 +22,7 @@ PAPER_API="https://fill.papermc.io/v3/projects/paper"
 GEYSER_API="https://download.geysermc.org/v2/projects"
 HTTP_UA="minecraft-oci (+self-hosted)"
 # 環境変数ファイル/API が取れないときのフォールバック (Paper 26.x の要件)。
+# shellcheck disable=SC2034
 FALLBACK_JAVA_MIN=25
 
 # ---------------------------------------------------------------------------

@@ -135,7 +135,12 @@ rollback() {
   systemctl start "$SERVICE_NAME" || true
   warn "ロールバック完了。サーバーを旧構成で起動しました。"
 }
-trap 'rc=$?; if [ $rc -ne 0 ]; then rollback; fi; rm -f "$ENV_BACKUP"' EXIT
+on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then rollback; fi
+  rm -f "$ENV_BACKUP"
+}
+trap on_exit EXIT
 
 log "ワールドを保存して停止..."
 systemctl stop "$SERVICE_NAME"

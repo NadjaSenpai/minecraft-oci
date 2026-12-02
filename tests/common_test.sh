@@ -71,6 +71,7 @@ check "env rejects quote" not bash -c '. lib/common.sh; set_env_var X "a\"b" "$1
 
 # --- whitelist JSON ------------------------------------------------------------
 if command -v jq >/dev/null 2>&1; then
+  # shellcheck disable=SC2034  # json_upsert (lib/common.sh) が参照する
   MC_USER="$(id -un)"
   w="$tmpd/whitelist.json"
   json_upsert "$w" u1 Alice
